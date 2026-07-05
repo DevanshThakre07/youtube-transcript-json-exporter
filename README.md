@@ -215,7 +215,3 @@ During channel export, videos without transcripts or Shorts are **skipped** and 
 - Single video mode can export any URL (including Shorts). Channel mode only exports regular long-form videos.
 
 ---
-
-## License
-
-Private project. Add a license here if you plan to open-source this repository.
