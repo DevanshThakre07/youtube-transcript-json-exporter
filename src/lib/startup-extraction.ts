@@ -31,17 +31,16 @@ const SOURCE_DIR = path.join(
 const OUTPUT_DIR = path.join(process.cwd(), "specific-info");
 
 const EXTRACTION_SCHEMA = `{
-  "title": "Startup or product name from the story",
-  "problem": "The core problem or pain point the founders identified",
-  "solution": "What they built and how it solves the problem",
-  "distribution": "How they acquired users, marketed, and grew distribution",
+  "problem": "The specific real-world problem or pain point in the market that the founder identified and decided to solve with their product. Focus on the gap, frustration, or unmet need they noticed — not personal life challenges.",
+  "solution": "The actual product or service the founder built to solve that problem. Describe what it does and how it directly addresses the problem.",
+  "distribution": "The specific channels, tactics, and strategies the founder used to acquire their first users and grow the product — e.g. cold outreach, Reddit, SEO, TikTok, influencer marketing, App Store, word of mouth.",
   "team": {
-    "size": "Team size (e.g. 2 people, solo founder, 5-person team)",
-    "roles": "Types of people on the team (e.g. developer, designer, co-founder)"
+    "size": "Number of people on the founding team or company at the time of the story (e.g. solo founder, 2-person team, 5 employees).",
+    "roles": "What types of people are on the team — e.g. developer, designer, marketer, co-founder. Include the founder's own role."
   },
-  "tools": ["List of tools, platforms, and technologies they used"],
-  "icp": "Ideal customer profile / target audience",
-  "revenue": "Revenue figures, MRR, ARR, or financial milestones mentioned"
+  "tools": ["Only list tools, frameworks, and technologies used to BUILD the product — e.g. React, Supabase, Python, Figma, AWS, Stripe, Claude Code. Do NOT include social media platforms, marketing tools, laptops, or content platforms."],
+  "icp": "The specific target audience or ideal customer the product is built for — be specific about who they are, e.g. 'event hosts planning weddings and birthday parties' not just 'people'.",
+  "revenue": "Any specific revenue numbers mentioned — MRR, ARR, monthly revenue, total revenue, or growth milestones."
 }`;
 
 function getOpenAIClient(): OpenAI {
@@ -93,11 +92,14 @@ function transcriptToText(transcript: TranscriptExport): string {
   return transcript.content.map((item) => item.text).join("\n\n");
 }
 
-function parseExtraction(content: string, fallbackTitle: string): StartupExtraction {
+function parseExtraction(
+  content: string,
+  sourceTitle: string,
+): StartupExtraction {
   const parsed = JSON.parse(content) as Partial<StartupExtraction>;
 
   return {
-    title: parsed.title?.trim() || fallbackTitle,
+    title: sourceTitle,
     problem: parsed.problem?.trim() || "Not mentioned in transcript",
     solution: parsed.solution?.trim() || "Not mentioned in transcript",
     distribution: parsed.distribution?.trim() || "Not mentioned in transcript",
@@ -121,22 +123,30 @@ export async function extractStartupInsights(
 
   const response = await client.chat.completions.create({
     model: process.env.OPENAI_MODEL || "gpt-4o-mini",
-    temperature: 0.2,
+    temperature: 0.1,
     response_format: { type: "json_object" },
     messages: [
       {
         role: "system",
-        content:
-          "You extract structured startup insights from interview transcripts. Return only valid JSON matching the requested schema. Be specific and concise. Use direct evidence from the transcript. If something is not mentioned, say 'Not mentioned in transcript'.",
+        content: `You are an expert at extracting structured startup insights from YouTube interview transcripts.
+
+Context: These transcripts are from the Starter Story YouTube channel, where founders tell their startup stories in interviews. Each video features ONE founder or founding team talking about their specific product/business.
+
+Rules:
+- Extract only what is explicitly stated in the transcript. Do not infer or guess.
+- Be specific and concrete — avoid vague generalisations.
+- For "problem": identify the real market gap or pain point the founder noticed before building their product, not personal challenges.
+- For "solution": describe the actual product they built and how it directly solves that problem.
+- For "tools": list ONLY the software tools, frameworks, databases, and development platforms used to BUILD the product. Exclude social media, marketing channels, hardware, and content platforms.
+- If a field is not mentioned in the transcript, return "Not mentioned in transcript".
+- Return only valid JSON matching the requested schema.`,
       },
       {
         role: "user",
-        content: `Extract startup insights from this transcript.
+        content: `Extract startup insights from this founder interview transcript.
 
-Return JSON with exactly this shape:
+Return JSON with exactly this shape (do not include a "title" field):
 ${EXTRACTION_SCHEMA}
-
-Transcript title: ${transcript.title}
 
 Transcript:
 ${transcriptText}`,
@@ -163,7 +173,8 @@ export async function processTranscriptFile(
 
   await ensureOutputDir();
 
-  const outputFile = `${sanitizeOutputFilename(extraction.title)}.json`;
+  // Always name the output file after the source transcript title (not AI-derived).
+  const outputFile = `${sanitizeOutputFilename(transcript.title)}.json`;
   const outputPath = path.join(OUTPUT_DIR, outputFile);
 
   await fs.writeFile(outputPath, JSON.stringify(extraction, null, 2), "utf-8");

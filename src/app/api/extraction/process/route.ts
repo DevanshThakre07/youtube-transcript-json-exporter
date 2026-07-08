@@ -1,39 +1,55 @@
 import { NextResponse } from "next/server";
+import type { TranscriptExport } from "@/lib/youtube";
 import {
-  listSourceTranscriptFiles,
-  processTranscriptFiles,
+  ensureOutputDir,
+  extractStartupInsights,
+  sanitizeOutputFilename,
 } from "@/lib/startup-extraction";
+import fs from "fs/promises";
+import path from "path";
 
 export async function POST(request: Request) {
-  let body: { limit?: number } = {};
+  let body: { transcript?: TranscriptExport };
 
   try {
     body = await request.json();
   } catch {
-    body = {};
+    return NextResponse.json(
+      { error: "Invalid request body." },
+      { status: 400 },
+    );
   }
 
-  const limit = body.limit ?? 1;
+  const { transcript } = body;
+
+  if (
+    !transcript ||
+    typeof transcript.title !== "string" ||
+    !Array.isArray(transcript.content)
+  ) {
+    return NextResponse.json(
+      {
+        error:
+          "Request must include a valid transcript object with title and content.",
+      },
+      { status: 400 },
+    );
+  }
 
   try {
-    const sourceFiles = await listSourceTranscriptFiles();
+    const extraction = await extractStartupInsights(transcript);
 
-    if (sourceFiles.length === 0) {
-      return NextResponse.json(
-        {
-          error:
-            "No transcript JSON files found in all-transcripts/Starter-Storys.",
-        },
-        { status: 404 },
-      );
-    }
+    await ensureOutputDir();
 
-    const results = await processTranscriptFiles(limit);
+    const outputFilename = `${sanitizeOutputFilename(transcript.title)}.json`;
+    const outputDir = path.join(process.cwd(), "specific-info");
+    const outputPath = path.join(outputDir, outputFilename);
+
+    await fs.writeFile(outputPath, JSON.stringify(extraction, null, 2), "utf-8");
 
     return NextResponse.json({
-      processed: results.length,
-      totalAvailable: sourceFiles.length,
-      results,
+      outputFile: outputFilename,
+      extraction,
     });
   } catch (error) {
     console.error("Extraction process error:", error);
@@ -43,7 +59,7 @@ export async function POST(request: Request) {
         error:
           error instanceof Error
             ? error.message
-            : "Failed to process startup transcript extraction.",
+            : "Failed to process transcript extraction.",
       },
       { status: 500 },
     );

@@ -1,97 +1,201 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import type { StartupExtraction } from "@/lib/startup-extraction";
+import type { TranscriptExport } from "@/lib/youtube";
 
-interface ExtractionResult {
-  sourceFile: string;
+type SelectionMode = "single" | "folder";
+
+interface ProcessedResult {
+  filename: string;
   outputFile: string;
   extraction: StartupExtraction;
 }
 
-interface ExtractionFilesResponse {
-  sourceFiles: string[];
-  extractedFiles: string[];
-  sourceCount: number;
-  extractedCount: number;
+interface BatchProgress {
+  total: number;
+  completed: number;
+  currentFile: string;
+  failed: number;
+}
+
+async function readFileAsJson(file: File): Promise<TranscriptExport> {
+  const text = await file.text();
+  return JSON.parse(text) as TranscriptExport;
+}
+
+async function processTranscript(
+  transcript: TranscriptExport,
+): Promise<{ outputFile: string; extraction: StartupExtraction }> {
+  const response = await fetch("/api/extraction/process", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ transcript }),
+  });
+
+  const data = await response.json();
+
+  if (!response.ok) {
+    throw new Error(data.error ?? "Extraction failed.");
+  }
+
+  return data as { outputFile: string; extraction: StartupExtraction };
+}
+
+function downloadJson(content: StartupExtraction, filename: string) {
+  const blob = new Blob([JSON.stringify(content, null, 2)], {
+    type: "application/json",
+  });
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename;
+  anchor.click();
+  URL.revokeObjectURL(url);
 }
 
 export default function ExtractionExporter() {
+  const [mode, setMode] = useState<SelectionMode>("single");
+  const [selectedFiles, setSelectedFiles] = useState<File[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
-  const [fileInfo, setFileInfo] = useState<ExtractionFilesResponse | null>(null);
-  const [result, setResult] = useState<ExtractionResult | null>(null);
+  const [singleResult, setSingleResult] = useState<ProcessedResult | null>(null);
+  const [batchResults, setBatchResults] = useState<ProcessedResult[]>([]);
+  const [progress, setProgress] = useState<BatchProgress | null>(null);
 
-  useEffect(() => {
-    async function loadFiles() {
-      try {
-        const response = await fetch("/api/extraction/files");
-        const data = await response.json();
+  const singleInputRef = useRef<HTMLInputElement>(null);
+  const folderInputRef = useRef<HTMLInputElement>(null);
 
-        if (response.ok) {
-          setFileInfo(data as ExtractionFilesResponse);
-        }
-      } catch {
-        // Ignore initial load errors in the UI.
-      }
+  function handleModeChange(newMode: SelectionMode) {
+    setMode(newMode);
+    setSelectedFiles([]);
+    setSingleResult(null);
+    setBatchResults([]);
+    setError(null);
+    setInfo(null);
+    setProgress(null);
+  }
+
+  function handleSingleFileChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+
+    const file = files[0];
+    if (!file.name.endsWith(".json")) {
+      setError("Please select a .json file.");
+      return;
     }
 
-    loadFiles();
-  }, []);
+    setSelectedFiles([file]);
+    setSingleResult(null);
+    setError(null);
+    setInfo(null);
+  }
+
+  function handleFolderChange(event: React.ChangeEvent<HTMLInputElement>) {
+    const files = event.target.files;
+    if (!files || files.length === 0) return;
+
+    const jsonFiles = Array.from(files).filter((f) => f.name.endsWith(".json"));
+
+    if (jsonFiles.length === 0) {
+      setError("No JSON files found in the selected folder.");
+      return;
+    }
+
+    setSelectedFiles(jsonFiles);
+    setBatchResults([]);
+    setError(null);
+    setInfo(null);
+  }
 
   async function handleStartProcessing() {
+    if (selectedFiles.length === 0) {
+      setError(
+        mode === "single"
+          ? "Please select a JSON file first."
+          : "Please select a folder first.",
+      );
+      return;
+    }
+
     setLoading(true);
     setError(null);
     setInfo(null);
-    setResult(null);
+    setSingleResult(null);
+    setBatchResults([]);
+    setProgress(null);
 
-    try {
-      const response = await fetch("/api/extraction/process", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ limit: 1 }),
+    if (mode === "single") {
+      try {
+        const transcript = await readFileAsJson(selectedFiles[0]);
+        const result = await processTranscript(transcript);
+
+        setSingleResult({
+          filename: selectedFiles[0].name,
+          outputFile: result.outputFile,
+          extraction: result.extraction,
+        });
+        setInfo(`Saved to specific-info/${result.outputFile}`);
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Processing failed.",
+        );
+      } finally {
+        setLoading(false);
+      }
+    } else {
+      const results: ProcessedResult[] = [];
+      let failed = 0;
+
+      setProgress({
+        total: selectedFiles.length,
+        completed: 0,
+        currentFile: "",
+        failed: 0,
       });
 
-      const data = await response.json();
+      for (const [index, file] of selectedFiles.entries()) {
+        setProgress({
+          total: selectedFiles.length,
+          completed: index,
+          currentFile: file.name,
+          failed,
+        });
 
-      if (!response.ok) {
-        setError(data.error ?? "Failed to process extraction.");
-        return;
+        try {
+          const transcript = await readFileAsJson(file);
+          const result = await processTranscript(transcript);
+
+          results.push({
+            filename: file.name,
+            outputFile: result.outputFile,
+            extraction: result.extraction,
+          });
+        } catch {
+          failed++;
+        }
       }
 
-      const firstResult = data.results?.[0] as ExtractionResult | undefined;
-
-      if (!firstResult) {
-        setError("No extraction result was returned.");
-        return;
-      }
-
-      setResult(firstResult);
+      setBatchResults(results);
+      setProgress({
+        total: selectedFiles.length,
+        completed: selectedFiles.length,
+        currentFile: "",
+        failed,
+      });
       setInfo(
-        `Processed 1 test file (${firstResult.sourceFile}). Saved to specific-info/${firstResult.outputFile}.`,
+        `Done. ${results.length} files saved to specific-info/. ${failed > 0 ? `${failed} failed.` : ""}`,
       );
-
-      const filesResponse = await fetch("/api/extraction/files");
-      const filesData = await filesResponse.json();
-      if (filesResponse.ok) {
-        setFileInfo(filesData as ExtractionFilesResponse);
-      }
-    } catch {
-      setError("Network error. Check your connection and try again.");
-    } finally {
       setLoading(false);
     }
   }
 
-  function handleDownload() {
-    if (!result?.outputFile) return;
-
-    const anchor = document.createElement("a");
-    anchor.href = `/api/extraction/download?file=${encodeURIComponent(result.outputFile)}`;
-    anchor.download = result.outputFile;
-    anchor.click();
-  }
+  const progressPercent =
+    progress && progress.total > 0
+      ? Math.round((progress.completed / progress.total) * 100)
+      : 0;
 
   return (
     <>
@@ -103,54 +207,161 @@ export default function ExtractionExporter() {
           Extraction
         </h1>
         <p className="text-base leading-relaxed text-zinc-600">
-          Process Starter Story transcript JSON files and extract structured
-          startup insights for your dashboard.
+          Select a single JSON transcript file to test, or select an entire
+          folder to process all files at once.
         </p>
       </header>
 
-      <section className="rounded-lg border border-zinc-200 bg-white p-4 text-sm text-zinc-600">
-        <p>
-          Source folder:{" "}
-          <span className="font-medium text-zinc-900">
-            all-transcripts/Starter-Storys
-          </span>
-        </p>
-        <p>
-          Output folder:{" "}
-          <span className="font-medium text-zinc-900">specific-info</span>
-        </p>
-        <p className="mt-2">
-          Test mode: processes{" "}
-          <span className="font-medium text-zinc-900">1 file</span> per run.
-        </p>
-        {fileInfo && (
-          <p className="mt-2">
-            Available source files: {fileInfo.sourceCount} · Extracted files:{" "}
-            {fileInfo.extractedCount}
-          </p>
-        )}
-      </section>
+      {/* Mode toggle */}
+      <div className="flex rounded-lg border border-zinc-200 bg-zinc-50 p-1 w-fit gap-1">
+        <button
+          type="button"
+          onClick={() => handleModeChange("single")}
+          className={`rounded-md px-4 py-2 text-sm font-medium transition ${
+            mode === "single"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-500 hover:text-zinc-700"
+          }`}
+        >
+          Single File
+        </button>
+        <button
+          type="button"
+          onClick={() => handleModeChange("folder")}
+          className={`rounded-md px-4 py-2 text-sm font-medium transition ${
+            mode === "folder"
+              ? "bg-white text-zinc-900 shadow-sm"
+              : "text-zinc-500 hover:text-zinc-700"
+          }`}
+        >
+          Folder
+        </button>
+      </div>
 
+      {/* File pickers */}
+      {mode === "single" ? (
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-zinc-700">
+            Select a transcript JSON file
+          </label>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => singleInputRef.current?.click()}
+              className="inline-flex items-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
+            >
+              Choose File
+            </button>
+            <span className="text-sm text-zinc-500">
+              {selectedFiles[0]?.name ?? "No file selected"}
+            </span>
+          </div>
+          <input
+            ref={singleInputRef}
+            type="file"
+            accept=".json"
+            onChange={handleSingleFileChange}
+            className="hidden"
+          />
+        </div>
+      ) : (
+        <div className="space-y-2">
+          <label className="block text-sm font-medium text-zinc-700">
+            Select a folder containing JSON files
+          </label>
+          <div className="flex items-center gap-3">
+            <button
+              type="button"
+              onClick={() => folderInputRef.current?.click()}
+              className="inline-flex items-center rounded-lg border border-zinc-300 bg-white px-4 py-2 text-sm font-medium text-zinc-700 transition hover:bg-zinc-50"
+            >
+              Choose Folder
+            </button>
+            <span className="text-sm text-zinc-500">
+              {selectedFiles.length > 0
+                ? `${selectedFiles.length} JSON file${selectedFiles.length > 1 ? "s" : ""} selected`
+                : "No folder selected"}
+            </span>
+          </div>
+          <input
+            ref={folderInputRef}
+            type="file"
+            /* @ts-expect-error webkitdirectory is not in types */
+            webkitdirectory="true"
+            multiple
+            onChange={handleFolderChange}
+            className="hidden"
+          />
+        </div>
+      )}
+
+      {/* Action buttons */}
       <div className="flex flex-col gap-3 sm:flex-row">
         <button
           type="button"
           onClick={handleStartProcessing}
-          disabled={loading}
+          disabled={loading || selectedFiles.length === 0}
           className="inline-flex items-center justify-center rounded-lg bg-red-600 px-5 py-3 text-sm font-medium text-white transition hover:bg-red-700 disabled:cursor-not-allowed disabled:bg-zinc-300"
         >
           {loading ? "Processing..." : "Start Processing"}
         </button>
 
-        <button
-          type="button"
-          onClick={handleDownload}
-          disabled={!result}
-          className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-5 py-3 text-sm font-medium text-zinc-900 transition hover:bg-zinc-50 disabled:cursor-not-allowed disabled:opacity-50"
-        >
-          Download
-        </button>
+        {mode === "single" && singleResult && (
+          <button
+            type="button"
+            onClick={() =>
+              downloadJson(singleResult.extraction, singleResult.outputFile)
+            }
+            className="inline-flex items-center justify-center rounded-lg border border-zinc-300 bg-white px-5 py-3 text-sm font-medium text-zinc-900 transition hover:bg-zinc-50"
+          >
+            Download
+          </button>
+        )}
       </div>
 
+      {/* Batch progress */}
+      {mode === "folder" && progress && (
+        <section className="space-y-3 rounded-lg border border-zinc-200 bg-white p-4">
+          <div className="flex items-center justify-between text-sm text-zinc-700">
+            <span>
+              {progress.completed < progress.total
+                ? `Processing ${progress.completed + 1} of ${progress.total}`
+                : `Completed ${progress.total} files`}
+            </span>
+            <span>{progressPercent}%</span>
+          </div>
+
+          <div className="h-2 overflow-hidden rounded-full bg-zinc-100">
+            <div
+              className="h-full rounded-full bg-red-600 transition-all duration-300"
+              style={{ width: `${progressPercent}%` }}
+            />
+          </div>
+
+          {progress.currentFile && (
+            <p className="truncate text-sm text-zinc-500">
+              {progress.currentFile}
+            </p>
+          )}
+
+          <div className="grid grid-cols-3 gap-3 text-center text-sm">
+            <div className="rounded-md bg-zinc-50 px-3 py-2">
+              <p className="font-medium text-zinc-900">{progress.total}</p>
+              <p className="text-zinc-500">Total</p>
+            </div>
+            <div className="rounded-md bg-zinc-50 px-3 py-2">
+              <p className="font-medium text-zinc-900">{batchResults.length}</p>
+              <p className="text-zinc-500">Saved</p>
+            </div>
+            <div className="rounded-md bg-zinc-50 px-3 py-2">
+              <p className="font-medium text-zinc-900">{progress.failed}</p>
+              <p className="text-zinc-500">Failed</p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Errors and info */}
       {error && (
         <div
           role="alert"
@@ -169,18 +380,44 @@ export default function ExtractionExporter() {
         </div>
       )}
 
-      {result && (
-        <section className="space-y-4">
+      {/* Single file preview */}
+      {mode === "single" && singleResult && (
+        <section className="space-y-3">
           <div>
             <h2 className="text-lg font-semibold text-zinc-900">Preview</h2>
-            <p className="text-sm text-zinc-600">
-              {result.extraction.title} · {result.outputFile}
+            <p className="text-sm text-zinc-500">
+              {singleResult.extraction.title}
             </p>
           </div>
-
           <pre className="max-h-[420px] overflow-auto rounded-lg border border-zinc-200 bg-zinc-50 p-4 text-xs leading-relaxed text-zinc-800">
-            {JSON.stringify(result.extraction, null, 2)}
+            {JSON.stringify(singleResult.extraction, null, 2)}
           </pre>
+        </section>
+      )}
+
+      {/* Batch completed list */}
+      {mode === "folder" && batchResults.length > 0 && progress?.completed === progress?.total && (
+        <section className="space-y-3">
+          <h2 className="text-lg font-semibold text-zinc-900">
+            Saved files ({batchResults.length})
+          </h2>
+          <ul className="divide-y divide-zinc-100 rounded-lg border border-zinc-200 bg-white text-sm">
+            {batchResults.map((r) => (
+              <li
+                key={r.outputFile}
+                className="flex items-center justify-between gap-3 px-4 py-2"
+              >
+                <span className="truncate text-zinc-700">{r.extraction.title}</span>
+                <button
+                  type="button"
+                  onClick={() => downloadJson(r.extraction, r.outputFile)}
+                  className="shrink-0 text-xs text-red-600 hover:underline"
+                >
+                  Download
+                </button>
+              </li>
+            ))}
+          </ul>
         </section>
       )}
     </>
