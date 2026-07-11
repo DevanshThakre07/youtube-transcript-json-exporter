@@ -1,16 +1,18 @@
 "use client";
 
 import { useState } from "react";
+import BookExporter from "@/components/BookExporter";
 import ChannelExporter from "@/components/ChannelExporter";
 import ExtractionExporter from "@/components/ExtractionExporter";
 import SingleVideoExporter from "@/components/SingleVideoExporter";
 
-type ExportMode = "single" | "channel" | "extraction";
+type ExportMode = "single" | "channel" | "extraction" | "book";
 
 const MODE_BUTTONS: Array<{ id: ExportMode; label: string }> = [
   { id: "single", label: "video.json" },
   { id: "channel", label: "channel.json" },
   { id: "extraction", label: "extraction" },
+  { id: "book", label: "book.json" },
 ];
 
 export default function TranscriptExporter() {
@@ -38,6 +40,7 @@ export default function TranscriptExporter() {
       {mode === "single" && <SingleVideoExporter />}
       {mode === "channel" && <ChannelExporter />}
       {mode === "extraction" && <ExtractionExporter />}
+      {mode === "book" && <BookExporter />}
     </div>
   );
 }
