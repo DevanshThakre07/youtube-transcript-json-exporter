@@ -1,0 +1,19 @@
+{
+  "title": "He Made $10M with 3 iPhone Apps",
+  "problem": "People do not know what to say on dating apps, leading to difficulties in communication and connection.",
+  "solution": "Riz GPT is an AI dating assistant app that helps users craft responses to messages on dating platforms, addressing the communication gap in online dating.",
+  "distribution": "The founder used influencer marketing and user-generated content strategies on platforms like TikTok and Instagram to acquire users and grow the product.",
+  "team": {
+    "size": "3-person team",
+    "roles": "Founder (Blake Anderson), co-founders (2) who lead operations."
+  },
+  "tools": [
+    "Figma",
+    "React Native",
+    "Expo",
+    "Cursor",
+    "CapCut"
+  ],
+  "icp": "Individuals using dating apps who need assistance in crafting messages and responses.",
+  "revenue": "$2 million in annual revenue from Riz GPT; almost $5 million in revenue from umax; over $1 million in revenue per month from CI."
+}
